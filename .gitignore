@@ -1,0 +1,12 @@
+node_modules/
+.expo/
+.expo-user/
+.android-tools/
+dist/
+*.log
+.idea/
+*.keystore
+*.jks
+.env
+.env.*
+preview-*.png

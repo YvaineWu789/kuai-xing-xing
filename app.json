@@ -1,0 +1,9 @@
+{
+  "expo": {
+    "name": "快醒醒！", "slug": "kuai-xing-xing", "scheme": "kuaixingxing", "version": "0.1.1",
+    "orientation": "portrait", "userInterfaceStyle": "light",
+    "ios": {"bundleIdentifier": "com.kuaixingxing.alarm", "supportsTablet": true},
+    "android": {"package": "com.kuaixingxing.alarm", "permissions": ["POST_NOTIFICATIONS", "VIBRATE", "SCHEDULE_EXACT_ALARM"]},
+    "plugins": ["expo-notifications", "expo-document-picker"]
+  }
+}
