@@ -1,7 +1,7 @@
 export type Difficulty = '简单' | '普通' | '困难';
 export type Alarm = {
   id: string; hour: number; minute: number; label: string; days: number[];
-  enabled: boolean; vibrationOnly: boolean; sound: string; difficulty: Difficulty;
+  enabled: boolean; vibrationOnly: boolean; sound: string; soundFile?: string; difficulty: Difficulty;
   questionCount: number; antiOversleep: boolean; notificationIds: string[];
 };
 export type Question = { text: string; answer: number };
@@ -20,7 +20,7 @@ export function makeQuestion(difficulty: Difficulty): Question {
   // Every question has three operators, and removing its parentheses changes the result.
   if (difficulty === '简单') {
     const b = rand(1, 9);
-    const c = rand(1, 9);
+    const c = rand(1, b);
     const d = rand(1, 9);
     const addInside = Math.random() < 0.5;
     const a = addInside ? rand(b + c, b + c + 9) : rand(b, b + 9);
@@ -34,14 +34,14 @@ export function makeQuestion(difficulty: Difficulty): Question {
     const a = rand(2, 20);
     const b = rand(2, 20);
     const c = rand(2, 6);
-    const d = rand(1, 20);
+    const d = rand(1, Math.min(20, (a + b) * c - 1));
     return { text: `(${a} + ${b}) × ${c} − ${d}`, answer: (a + b) * c - d };
   }
 
   const a = rand(2, 9);
   const b = rand(5, 30);
   const c = rand(2, 30);
-  const d = rand(1, 40);
+  const d = rand(1, Math.min(40, a * (b + c) - 1));
   return { text: `${a} × (${b} + ${c}) − ${d}`, answer: a * (b + c) - d };
 }
 

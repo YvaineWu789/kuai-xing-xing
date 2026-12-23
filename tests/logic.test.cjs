@@ -16,6 +16,7 @@ for (const difficulty of ['简单', '普通', '困难']) {
     const actual = Function(`return (${expression})`)();
     const withoutBrackets = Function(`return (${expression.replaceAll(/[()]/g, '')})`)();
     assert.equal(actual, question.answer, `${difficulty}: ${question.text}`);
+    assert.ok(Number.isInteger(actual) && actual > 0, 'The digit keypad must be able to enter every answer');
     assert.notEqual(actual, withoutBrackets, `${difficulty}: brackets do not affect ${question.text}`);
     assert.equal((question.text.match(/[+−×]/g) || []).length, 3);
     seen.add(question.text);

@@ -6,7 +6,7 @@ import * as Haptics from 'expo-haptics';
 import * as Notifications from 'expo-notifications';
 import { Alarm, Difficulty, formatTime, makeQuestion, Question, QUIPS, WEEKDAYS } from './logic';
 import { AlarmPermissions, cancelAlarm, getAlarmPermissions, prepareNotifications, requestAlarmPermissions, scheduleAlarm, scheduleCheck } from './notifications';
-import { startAlarmSound, stopAlarmSound } from './alarmSound';
+import { clock, ClockState, clockIssues, initializeClock, openClockSetting } from './androidClock';
 
 const KEY = 'kx.alarm.v1';
 const CHECK_KEY = 'kx.check.v1';
@@ -26,6 +26,56 @@ export default function App() {
   const [streak, setStreak] = useState(0);
   const [feedback, setFeedback] = useState('');
   const [checkIds, setCheckIds] = useState<string[]>([]);
+  const [device, setDevice] = useState<ClockState | null>(null);
+  const [ready, setReady] = useState(!clock);
+  const [previewing, setPreviewing] = useState(false);
+  const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const demo = useRef(false);
+  const saving = useRef(false);
+  const applyDevice = (state: ClockState) => {
+    setDevice(state);
+    alarmsRef.current = state.alarms;
+    setAlarms(state.alarms);
+    setReady(true);
+  };
+  const refreshDevice = async () => {
+    if (clock) applyDevice(JSON.parse(await clock.status()));
+  };
+  const stopPreview = () => {
+    clearTimeout(previewTimer.current);
+    setPreviewing(false);
+    clock?.preview(null).catch(() => {});
+  };
+  const trySound = async () => {
+    if (!clock || !editing) return;
+    if (previewing) { stopPreview(); return; }
+    try {
+      await clock.preview(JSON.stringify(editing));
+      setPreviewing(true);
+      previewTimer.current = setTimeout(() => setPreviewing(false), 8000);
+    } catch { Alert.alert('无法试听', '请尝试更换铃声。'); }
+  };
+  const saveDevice = async (items: Alarm[], prompt: boolean) => {
+    if (!clock || saving.current) return;
+    saving.current = true;
+    try {
+      stopPreview();
+      const state: ClockState = JSON.parse(await clock.save(JSON.stringify(items)));
+      applyDevice(state);
+      setEditing(null);
+      setMode('home');
+      if (prompt) {
+        const first = clockIssues(state)[0];
+        if (first) {
+          Alert.alert('闹铃已保存，请检查设置', first[1], [
+            { text: '稍后', style: 'cancel' },
+            { text: '去开启', onPress: () => openClockSetting(first[0]).then(refreshDevice) },
+          ]);
+        }
+      }
+    } catch { Alert.alert('闹铃设置未完成', '请确认没有正在响铃的闹钟，并检查“闹钟与提醒”权限。'); }
+    finally { saving.current = false; }
+  };
   const [permission, setPermission] = useState<AlarmPermissions>({ notifications: true, exact: true });
   const permissionRef = useRef<AlarmPermissions>({ notifications: false, exact: false });
   const alarmsRef = useRef(alarms);
@@ -78,6 +128,17 @@ export default function App() {
   };
 
   useEffect(() => {
+    if (clock) {
+      const load = () => initializeClock().then(applyDevice).catch(() => {
+        Alert.alert('闹铃加载失败', '无法读取本机闹铃，请重试。', [{ text: '重试', onPress: load }]);
+      });
+      load();
+      const listener = AppState.addEventListener('change', state => {
+        if (state === 'active') refreshDevice().catch(() => {});
+        else stopPreview();
+      });
+      return () => { listener.remove(); stopPreview(); };
+    }
     (async () => {
       try {
         const saved = await AsyncStorage.getItem(KEY);
@@ -107,14 +168,15 @@ export default function App() {
     setMode('edit');
   };
   const start = (alarm: Alarm, ring = true) => {
+    demo.current = !ring;
     setActive(alarm); setStreak(0); setQuestion(makeQuestion(alarm.difficulty));
     setAnswer(''); setFeedback(''); setMode('challenge');
     if (ring) {
-      startAlarmSound(alarm.vibrationOnly);
       Alert.alert('闹铃响了', alarm.label || '开始答题，连续答对才能停止铃声。', [{ text: '开始答题' }], { cancelable: false });
     }
   };
   useEffect(() => {
+    if (clock) return;
     const handle = (notification: Notifications.Notification) => {
       if (handledNotifications.current.has(notification.request.identifier)) return;
       handledNotifications.current.add(notification.request.identifier);
@@ -133,6 +195,7 @@ export default function App() {
     return () => { received.remove(); response.remove(); };
   }, []);
   useEffect(() => {
+    if (clock) return;
     const sub = AppState.addEventListener('change', state => {
       if (state !== 'active') return;
       getAlarmPermissions().then(async rights => {
@@ -152,15 +215,16 @@ export default function App() {
     });
     return () => sub.remove();
   }, [checkIds, mode]);
-  useEffect(() => () => stopAlarmSound(), []);
 
   const save = async () => {
     if (!editing) return;
+    if (!timeText.hour && !timeText.minute) { Alert.alert('请先输入闹铃时间'); return; }
     const hour = timeText.hour === '' ? 0 : Number(timeText.hour);
     const minute = timeText.minute === '' ? 0 : Number(timeText.minute);
     if (hour > 23 || minute > 59) { Alert.alert('时间无效', '小时请输入 0–23，分钟请输入 0–59。'); return; }
     const alarmToSave = { ...editing, hour, minute };
     const old = alarms.find(a => a.id === editing.id);
+    if (clock) return saveDevice(old ? alarms.map(a => a.id === editing.id ? alarmToSave : a) : [...alarms, alarmToSave], alarmToSave.enabled);
     try {
       const rights = await getAlarmPermissions();
       updatePermissions(rights);
@@ -172,6 +236,7 @@ export default function App() {
     } catch { Alert.alert('保存失败', '请检查通知权限，并重试。'); }
   };
   const toggle = async (alarm: Alarm) => {
+    if (clock) return saveDevice(alarms.map(a => a.id === alarm.id ? { ...a, enabled: !a.enabled } : a), !alarm.enabled);
     try {
       await cancelAlarm(alarm);
       const enabled = !alarm.enabled;
@@ -183,7 +248,11 @@ export default function App() {
     } catch { Alert.alert('设置失败', '请检查通知权限。'); }
   };
   const remove = (alarm: Alarm) => Alert.alert('删除闹铃？', `删除 ${formatTime(alarm.hour, alarm.minute)} 的闹铃`, [
-    { text: '取消', style: 'cancel' }, { text: '删除', style: 'destructive', onPress: async () => { await cancelAlarm(alarm); await persist(alarms.filter(a => a.id !== alarm.id)); setMode('home'); } },
+    { text: '取消', style: 'cancel' }, { text: '删除', style: 'destructive', onPress: async () => {
+      const remaining = alarms.filter(a => a.id !== alarm.id);
+      if (clock) return saveDevice(remaining, false);
+      await cancelAlarm(alarm); await persist(remaining); setMode('home');
+    } },
   ]);
   const submit = async () => {
     if (!active) return;
@@ -193,9 +262,9 @@ export default function App() {
     } else {
       const count = streak + 1;
       if (count >= active.questionCount) {
-        stopAlarmSound();
         setFeedback(''); setMode('home');
-        if (active.antiOversleep) {
+        if (demo.current) Alert.alert('体验完成', '正式闹铃会在答题完成后停止。');
+        else if (active.antiOversleep) {
           const ids = await scheduleCheck(active);
           setCheckIds(ids);
           await AsyncStorage.setItem(CHECK_KEY, JSON.stringify({ alarmId: active.id, dueAt: Date.now() + 300000, ids }));
@@ -212,19 +281,34 @@ export default function App() {
   };
   const pickSound = async () => {
     if (!editing) return;
-    const result = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true });
-    if (!result.canceled) {
+    stopPreview();
+    try {
+      const result = await DocumentPicker.getDocumentAsync({ type: 'audio/*', copyToCacheDirectory: true });
+      if (result.canceled) return;
+      if (clock) {
+        const soundFile = await clock.importSound(result.assets[0].uri);
+        setEditing({ ...editing, sound: result.assets[0].name, soundFile });
+        return;
+      }
       setEditing({ ...editing, sound: result.assets[0].name });
       Alert.alert('已选择文件', '目前系统后台通知不能直接使用临时上传的铃声。该文件已记录在设置中，真正的自定义铃声需要打包进原生应用。');
-    }
+    } catch { Alert.alert('无法读取铃声', '请选择本机可以播放的音频文件。'); }
   };
   const update = (patch: Partial<Alarm>) => { if (editing) setEditing({ ...editing, ...patch }); };
   const chip = (label: string, selected: boolean, action: () => void) => <Pressable key={label} onPress={action} style={[styles.chip, selected && styles.chipOn]}><Text style={[styles.chipText, selected && styles.chipTextOn]}>{label}</Text></Pressable>;
 
-  return <SafeAreaView style={styles.safe}><StatusBar barStyle="dark-content" /><ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+  if (!ready) return <SafeAreaView style={styles.safe}><Text style={styles.page}>正在读取闹铃…</Text></SafeAreaView>;
+  return <SafeAreaView style={styles.safe}><StatusBar barStyle="dark-content" /><ScrollView key={mode} contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
     {mode === 'home' && <>
       <View style={styles.header}><View><Text style={styles.eyebrow}>GOOD MORNING CLUB</Text><Text style={styles.title}>快醒醒！<Text style={{ color: blue }}>●</Text></Text></View><Text style={styles.sun}>☀</Text></View>
       <View style={styles.hero}><Text style={styles.heroSmall}>今天也要准时起床</Text><Text style={styles.heroText}>{QUIPS[new Date().getDate() % QUIPS.length]}</Text></View>
+      {device && clockIssues(device).map(([key, title]) =>
+        <Pressable key={key} style={styles.warning} onPress={() => openClockSetting(key).then(refreshDevice)}>
+          <Text style={styles.warningText}>{title}</Text><Text style={styles.permissionLink}>打开设置 →</Text>
+        </Pressable>)}
+      {device && device.checkAt > 0 && <View style={styles.checkBanner}>
+        <Text style={styles.checkBannerText}>{new Date(device.checkAt).toLocaleTimeString('zh-CN', { hour12: false })} 确认清醒，一分钟内未确认会再次响铃</Text>
+      </View>}
       {(!permission.notifications || !permission.exact) && <View style={styles.warning}><Text style={styles.warningText}>{!permission.notifications ? '通知权限未开启。' : ''}{!permission.exact ? '闹钟与提醒权限未开启。' : ''}开启后才会准时响铃。</Text><Pressable onPress={requestAccess}><Text style={styles.permissionLink}>开启闹铃权限 →</Text></Pressable></View>}
       <View style={[styles.row, (!permission.notifications || !permission.exact) && styles.afterWarning]}><Text style={styles.section}>我的闹铃</Text><Text style={styles.muted}>{alarms.length} 个闹铃</Text></View>
       {alarms.length === 0 && <View style={styles.empty}><Text style={styles.emptyIcon}>⏰</Text><Text style={styles.emptyTitle}>还没有闹铃</Text><Text style={styles.muted}>添加第一个闹铃，明天准时醒来。</Text></View>}
@@ -238,14 +322,18 @@ export default function App() {
       {checkIds.length > 0 && <Pressable style={styles.checkBanner} onPress={async () => { const raw = await AsyncStorage.getItem(CHECK_KEY); if (!raw) return; const pending = JSON.parse(raw); if (Date.now() < pending.dueAt) Alert.alert('确认还没到时间', '五分钟后再来确认清醒。'); else { setActive(alarms.find(a => a.id === pending.alarmId) || null); setMode('check'); } }}><Text style={styles.checkBannerText}>五分钟清醒确认待完成 →</Text></Pressable>}
     </>}
     {mode === 'edit' && editing && <>
-      <Pressable onPress={() => setMode('home')}><Text style={styles.back}>← 返回</Text></Pressable><Text style={styles.title}>{alarms.some(a => a.id === editing.id) ? '编辑闹铃' : '新建闹铃'}</Text>
+      <Pressable onPress={() => { stopPreview(); setMode('home'); }}><Text style={styles.back}>← 返回</Text></Pressable><Text style={styles.title}>{alarms.some(a => a.id === editing.id) ? '编辑闹铃' : '新建闹铃'}</Text>
       <View style={styles.timeEditor}><TextInput style={styles.timeInput} keyboardType="number-pad" maxLength={2} value={timeText.hour} placeholder="00" placeholderTextColor="#A8ADBE" selectTextOnFocus onChangeText={v => setTimeText(t => ({ ...t, hour: v.replace(/\D/g, '').slice(0, 2) }))}/><Text style={styles.timeColon}>:</Text><TextInput style={styles.timeInput} keyboardType="number-pad" maxLength={2} value={timeText.minute} placeholder="00" placeholderTextColor="#A8ADBE" selectTextOnFocus onChangeText={v => setTimeText(t => ({ ...t, minute: v.replace(/\D/g, '').slice(0, 2) }))}/></View>
       <Text style={styles.fieldLabel}>闹铃名称</Text><TextInput style={styles.input} value={editing.label} onChangeText={label => update({ label })} placeholder="给闹铃起个名字" />
       <Text style={styles.fieldLabel}>重复</Text><View style={styles.wrap}>{chip('每天', editing.days.length === 0, () => update({ days: [] }))}{chip('工作日', [1,2,3,4,5].every(d => editing.days.includes(d)) && editing.days.length === 5, () => update({ days: [1,2,3,4,5] }))}</View><View style={styles.weekdayRow}>{WEEKDAYS.map((d,i) => <Pressable key={i} style={[styles.weekdayChip, editing.days.includes(i) && styles.chipOn]} onPress={() => update({ days: editing.days.includes(i) ? editing.days.filter(n => n !== i) : [...editing.days, i].sort() })}><Text style={[styles.chipText, editing.days.includes(i) && styles.chipTextOn]}>{d}</Text></Pressable>)}</View>
       <Text style={styles.fieldLabel}>唤醒难度</Text><View style={styles.wrap}>{(['简单','普通','困难'] as Difficulty[]).map(d => chip(d, editing.difficulty === d, () => update({ difficulty: d })))}</View>
       <View style={styles.setting}><View><Text style={styles.settingTitle}>连续答对题数</Text><Text style={styles.muted}>每题至少三个运算符</Text></View><View style={styles.stepper}><Pressable onPress={() => update({ questionCount: Math.max(3, editing.questionCount-1) })}><Text style={styles.step}>−</Text></Pressable><Text style={styles.stepValue}>{editing.questionCount}</Text><Pressable onPress={() => update({ questionCount: Math.min(20, editing.questionCount+1) })}><Text style={styles.step}>＋</Text></Pressable></View></View>
-      <View style={styles.setting}><View><Text style={styles.settingTitle}>仅震动</Text><Text style={styles.muted}>不播放铃声</Text></View><Switch value={editing.vibrationOnly} onValueChange={vibrationOnly => update({ vibrationOnly })} trackColor={{ true: blue }} /></View>
-      {!editing.vibrationOnly && <><Text style={styles.fieldLabel}>铃声</Text><View style={styles.wrap}>{chip('系统默认', editing.sound === '系统默认', () => update({ sound: '系统默认' }))}{chip('选择音频文件', editing.sound !== '系统默认', pickSound)}</View>{editing.sound !== '系统默认' && <Text style={styles.warningText}>已选：{editing.sound}。当前版本后台仍使用系统铃声。</Text>}</>}
+      <View style={styles.setting}><View><Text style={styles.settingTitle}>仅震动</Text><Text style={styles.muted}>不播放铃声</Text></View><Switch value={editing.vibrationOnly} onValueChange={vibrationOnly => { stopPreview(); update({ vibrationOnly }); }} trackColor={{ true: blue }} /></View>
+      {!editing.vibrationOnly && <><Text style={styles.fieldLabel}>铃声</Text><View style={styles.wrap}>
+        {chip('系统默认', editing.sound === '系统默认', () => { stopPreview(); update({ sound: '系统默认', soundFile: undefined }); })}
+        {chip('选择音频文件', editing.sound !== '系统默认', pickSound)}
+      </View>{editing.sound !== '系统默认' && <Text style={styles.muted}>已选：{editing.sound}{!clock && '。系统通知仍使用默认声音。'}</Text>}</>}
+      {clock && <Pressable onPress={trySound} style={styles.demo}><Text style={styles.demoText}>{previewing ? '停止试响' : '试响 8 秒'}</Text></Pressable>}
       <View style={styles.setting}><View style={{ flex: 1 }}><Text style={styles.settingTitle}>防赖床模式</Text><Text style={styles.muted}>答完后五分钟再次确认</Text></View><Switch value={editing.antiOversleep} onValueChange={antiOversleep => update({ antiOversleep })} trackColor={{ true: blue }} /></View>
       <Text style={styles.note}>无贪睡按钮。进入唤醒页后，连续答对题目才能完成本轮。</Text>
       <Pressable style={styles.primary} onPress={save}><Text style={styles.primaryText}>保存闹铃</Text></Pressable>

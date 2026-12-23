@@ -2,6 +2,7 @@ package com.kuaixingxing.alarm
 
 import android.os.Build
 import android.os.Bundle
+import android.content.Intent
 
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
@@ -11,6 +12,28 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 import expo.modules.ReactActivityDelegateWrapper
 
 class MainActivity : ReactActivity() {
+  companion object {
+    var visible: MainActivity? = null
+      private set
+  }
+
+  override fun onResume() {
+    super.onResume()
+    visible = this
+    openWakeScreen()
+  }
+
+  override fun onPause() {
+    if (visible === this) visible = null
+    super.onPause()
+  }
+
+  fun openWakeScreen() {
+    if (AlarmEngine(this).current != null) {
+      startActivity(Intent(this, WakeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     // Set the theme to AppTheme BEFORE onCreate to support
     // coloring the background, status bar, and navigation bar.
