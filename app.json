@@ -1,9 +1,9 @@
 {
   "expo": {
-    "name": "快醒醒！", "slug": "kuai-xing-xing", "scheme": "kuaixingxing", "version": "0.2.0",
+    "name": "快醒醒！", "slug": "kuai-xing-xing", "scheme": "kuaixingxing", "version": "0.2.1",
     "orientation": "portrait", "userInterfaceStyle": "light",
     "ios": {"bundleIdentifier": "com.kuaixingxing.alarm", "supportsTablet": true},
-    "android": {"package": "com.kuaixingxing.alarm", "versionCode": 3, "permissions": ["POST_NOTIFICATIONS", "VIBRATE", "SCHEDULE_EXACT_ALARM", "RECEIVE_BOOT_COMPLETED", "WAKE_LOCK", "USE_FULL_SCREEN_INTENT", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PLAYBACK"]},
+    "android": {"package": "com.kuaixingxing.alarm", "versionCode": 4, "permissions": ["POST_NOTIFICATIONS", "VIBRATE", "SCHEDULE_EXACT_ALARM", "RECEIVE_BOOT_COMPLETED", "WAKE_LOCK", "USE_FULL_SCREEN_INTENT", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_MEDIA_PLAYBACK"]},
     "plugins": ["expo-notifications", "expo-document-picker"]
   }
 }

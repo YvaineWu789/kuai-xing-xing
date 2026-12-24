@@ -90,8 +90,11 @@ class AlarmSignal(private val context: Context) {
     if (file.matches(Regex("[a-f0-9-]+\\.audio"))) {
       runCatching { File(context.noBackupFilesDir, file) }.getOrNull()?.let { sources.add(Uri.fromFile(it)) }
     }
-    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)?.let { sources.add(it) }
-    sources.add(Uri.parse("android.resource://${context.packageName}/${R.raw.wake_chime}"))
+    // The alarm URI can be silent or unavailable while the phone is still locked.
+    // All fallback sources still use USAGE_ALARM and the user's alarm volume.
+    for (type in listOf(RingtoneManager.TYPE_ALARM, RingtoneManager.TYPE_RINGTONE, RingtoneManager.TYPE_NOTIFICATION)) {
+      RingtoneManager.getDefaultUri(type)?.let { sources.add(it) }
+    }
     startSource(sources.iterator())
   }
 
